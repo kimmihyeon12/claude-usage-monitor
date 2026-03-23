@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('widgetApi', {
   onLockState: (callback) => {
     ipcRenderer.on('widget-lock-state', (_event, locked) => callback(locked));
   },
+  onConfig: (callback) => {
+    ipcRenderer.on('widget-config', (_event, cfg) => callback(cfg));
+  },
   mouseEnter: () => ipcRenderer.send('widget-mouse-enter'),
   mouseLeave: () => ipcRenderer.send('widget-mouse-leave'),
   togglePopup: () => ipcRenderer.send('widget-toggle-popup'),

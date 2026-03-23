@@ -4,38 +4,63 @@ const config = require('./config');
 
 const APP_ICON = path.join(__dirname, '..', '..', 'assets', 'claude-favicon.ico');
 
-const WIDGET_W = 100;
-const WIDGET_H = 48;
+const SIZES = {
+  small:  { w: 32, h: 32, label: '작게' },
+  medium: { w: 40, h: 40, label: '중간' },
+  large:  { w: 52, h: 52, label: '크게' },
+};
+
+const COLOR_THEMES = {
+  default: { label: '기본 (초록)', fg: '#059669', bg: 'rgba(5,150,105,0.25)' },
+  purple:  { label: '퍼플',       fg: '#7c3aed', bg: 'rgba(124,58,237,0.25)' },
+  blue:    { label: '블루',       fg: '#2563eb', bg: 'rgba(37,99,235,0.25)' },
+  cyan:    { label: '시안',       fg: '#0891b2', bg: 'rgba(8,145,178,0.25)' },
+  pink:    { label: '핑크',       fg: '#db2777', bg: 'rgba(219,39,119,0.25)' },
+  orange:  { label: '오렌지',     fg: '#ea580c', bg: 'rgba(234,88,12,0.25)' },
+};
 
 let widgetWindow = null;
 let popupWindow = null;
 let lastRateLimits = null;
 let isDragging = false;
 
+function getWidgetSize() {
+  const key = config.get('widgetSize', 'medium');
+  return SIZES[key] || SIZES.medium;
+}
+
+function getColorTheme() {
+  return config.get('colorTheme', 'default');
+}
+
 function getDefaultPosition() {
   const display = screen.getPrimaryDisplay();
   const { width: totalW, height: totalH } = display.size;
   const workArea = display.workArea;
   const bounds = display.bounds;
+  const size = getWidgetSize();
 
   let taskbarPos = 'bottom';
   if (workArea.y > bounds.y) taskbarPos = 'top';
   else if (workArea.x > bounds.x) taskbarPos = 'left';
   else if (workArea.width < totalW) taskbarPos = 'right';
 
+  const taskbarH = totalH - workArea.height;
+  const taskbarW = totalW - workArea.width;
+
   let x, y;
   if (taskbarPos === 'bottom') {
-    x = bounds.x + totalW - WIDGET_W - 140;
-    y = workArea.y + workArea.height;
+    x = bounds.x + totalW - size.w - 300;
+    y = workArea.y + workArea.height + Math.round((taskbarH - size.h) / 2);
   } else if (taskbarPos === 'top') {
-    x = bounds.x + totalW - WIDGET_W - 140;
-    y = bounds.y;
+    x = bounds.x + totalW - size.w - 300;
+    y = bounds.y + Math.round((taskbarH - size.h) / 2);
   } else if (taskbarPos === 'right') {
-    x = workArea.x + workArea.width;
-    y = bounds.y + totalH - WIDGET_H - 100;
+    x = workArea.x + workArea.width + Math.round((taskbarW - size.w) / 2);
+    y = bounds.y + totalH - size.h - 10;
   } else {
-    x = bounds.x;
-    y = bounds.y + totalH - WIDGET_H - 100;
+    x = bounds.x + Math.round((taskbarW - size.w) / 2);
+    y = bounds.y + totalH - size.h - 10;
   }
 
   return { x, y };
@@ -48,12 +73,13 @@ function isLocked() {
 function createTaskbarWidget() {
   const saved = config.get('widgetPosition', null);
   const pos = saved || getDefaultPosition();
+  const size = getWidgetSize();
 
-  console.log(`[Widget] Creating at (${pos.x}, ${pos.y}), saved=${JSON.stringify(saved)}`);
+  console.log(`[Widget] Creating at (${pos.x}, ${pos.y}), size=${size.w}x${size.h}`);
 
   widgetWindow = new BrowserWindow({
-    width: WIDGET_W,
-    height: WIDGET_H,
+    width: size.w,
+    height: size.h,
     x: pos.x,
     y: pos.y,
     frame: false,
@@ -71,13 +97,11 @@ function createTaskbarWidget() {
     },
   });
 
-  // Use 'floating' instead of 'screen-saver' to avoid DWM position adjustments
-  widgetWindow.setAlwaysOnTop(true, 'floating');
+  widgetWindow.setAlwaysOnTop(true, 'screen-saver');
   widgetWindow.loadFile(path.join(__dirname, '..', 'renderer', 'widget.html'));
   widgetWindow.setIgnoreMouseEvents(true, { forward: true });
 
   widgetWindow.webContents.on('did-finish-load', () => {
-    // Force exact position before and after show
     widgetWindow.setPosition(pos.x, pos.y);
     widgetWindow.showInactive();
     widgetWindow.setPosition(pos.x, pos.y);
@@ -86,6 +110,10 @@ function createTaskbarWidget() {
     console.log(`[Widget] After show: target=(${pos.x},${pos.y}), actual=(${rx},${ry})`);
 
     widgetWindow.webContents.send('widget-lock-state', isLocked());
+    widgetWindow.webContents.send('widget-config', {
+      colorTheme: getColorTheme(),
+      size: config.get('widgetSize', 'medium'),
+    });
   });
 
   // Mouse interaction
@@ -105,7 +133,6 @@ function createTaskbarWidget() {
     togglePopup();
   });
 
-  // Drag: receive absolute screen position from renderer, set directly
   ipcMain.on('widget-drag-start', () => {
     isDragging = true;
   });
@@ -144,8 +171,55 @@ function createTaskbarWidget() {
   return widgetWindow;
 }
 
+function applyWidgetSize(sizeKey) {
+  const prev = config.get('widgetSize', 'medium');
+  if (prev === sizeKey) return;
+
+  config.set('widgetSize', sizeKey);
+  const size = SIZES[sizeKey] || SIZES.medium;
+
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.setSize(size.w, size.h);
+    widgetWindow.webContents.send('widget-config', {
+      colorTheme: getColorTheme(),
+      size: sizeKey,
+    });
+  }
+}
+
+function applyColorTheme(themeKey) {
+  config.set('colorTheme', themeKey);
+
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.webContents.send('widget-config', {
+      colorTheme: themeKey,
+      size: config.get('widgetSize', 'medium'),
+    });
+  }
+
+  if (popupWindow && !popupWindow.isDestroyed()) {
+    popupWindow.webContents.send('popup-config', { colorTheme: themeKey });
+  }
+}
+
 function showWidgetContextMenu() {
   const locked = isLocked();
+  const currentSize = config.get('widgetSize', 'medium');
+  const currentColor = getColorTheme();
+
+  const sizeSubmenu = Object.entries(SIZES).map(([key, val]) => ({
+    label: val.label,
+    type: 'radio',
+    checked: currentSize === key,
+    click: () => applyWidgetSize(key),
+  }));
+
+  const colorSubmenu = Object.entries(COLOR_THEMES).map(([key, val]) => ({
+    label: val.label,
+    type: 'radio',
+    checked: currentColor === key,
+    click: () => applyColorTheme(key),
+  }));
 
   const template = [
     {
@@ -158,6 +232,15 @@ function showWidgetContextMenu() {
           widgetWindow.webContents.send('widget-lock-state', menuItem.checked);
         }
       },
+    },
+    { type: 'separator' },
+    {
+      label: '크기',
+      submenu: sizeSubmenu,
+    },
+    {
+      label: '색상',
+      submenu: colorSubmenu,
     },
     { type: 'separator' },
     {
@@ -212,8 +295,11 @@ function togglePopup() {
   popupWindow.setBounds({ x, y, width: popupW, height: popupH });
 
   const sendData = () => {
-    if (lastRateLimits && popupWindow && !popupWindow.isDestroyed()) {
-      popupWindow.webContents.send('popup-update', lastRateLimits);
+    if (popupWindow && !popupWindow.isDestroyed()) {
+      popupWindow.webContents.send('popup-config', { colorTheme: getColorTheme() });
+      if (lastRateLimits) {
+        popupWindow.webContents.send('popup-update', lastRateLimits);
+      }
     }
   };
 

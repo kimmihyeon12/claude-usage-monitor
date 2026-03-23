@@ -1,27 +1,50 @@
 const fiveHourLabelEl = document.getElementById('fiveHourLabel');
-const weeklyLabelEl = document.getElementById('weeklyLabel');
 const ring5hCanvas = document.getElementById('ring5h');
-const ring7dCanvas = document.getElementById('ring7d');
 const widgetEl = document.getElementById('widget');
+const ringWrap = document.querySelector('.ring-wrap');
 
 let locked = false;
+let colorTheme = 'default';
+
+const COLOR_THEMES = {
+  default: { fg: '#059669', bg: 'rgba(5,150,105,0.25)' },
+  purple:  { fg: '#7c3aed', bg: 'rgba(124,58,237,0.25)' },
+  blue:    { fg: '#2563eb', bg: 'rgba(37,99,235,0.25)' },
+  cyan:    { fg: '#0891b2', bg: 'rgba(8,145,178,0.25)' },
+  pink:    { fg: '#db2777', bg: 'rgba(219,39,119,0.25)' },
+  orange:  { fg: '#ea580c', bg: 'rgba(234,88,12,0.25)' },
+};
+
+const SIZE_MAP = {
+  small:  { ring: 28, font: 8, lineW: 3, pad: 2 },
+  medium: { ring: 36, font: 10, lineW: 4, pad: 3 },
+  large:  { ring: 48, font: 13, lineW: 5, pad: 4 },
+};
+
+let currentSizeKey = 'medium';
 
 function getColor(pct) {
   if (pct >= 80) return ['#dc2626', 'rgba(220,38,38,0.25)'];
   if (pct >= 50) return ['#eab308', 'rgba(234,179,8,0.25)'];
-  return ['#059669', 'rgba(5,150,105,0.25)'];
+  const theme = COLOR_THEMES[colorTheme] || COLOR_THEMES.default;
+  return [theme.fg, theme.bg];
 }
 
 function drawRing(canvas, pct) {
+  const sizeInfo = SIZE_MAP[currentSizeKey] || SIZE_MAP.medium;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
   const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
+  ctx.scale(dpr, dpr);
+
+  const w = rect.width;
+  const h = rect.height;
   const cx = w / 2;
   const cy = h / 2;
-  const r = (Math.min(w, h) / 2) - 6;
-  const lineW = 7;
-
-  ctx.clearRect(0, 0, w, h);
+  const r = (Math.min(w, h) / 2) - sizeInfo.pad;
+  const lineW = sizeInfo.lineW;
 
   const [fg, bg] = getColor(pct);
 
@@ -44,9 +67,28 @@ function drawRing(canvas, pct) {
   }
 }
 
+function applySize(sizeKey) {
+  currentSizeKey = sizeKey;
+  const sizeInfo = SIZE_MAP[sizeKey] || SIZE_MAP.medium;
+  ringWrap.style.width = sizeInfo.ring + 'px';
+  ringWrap.style.height = sizeInfo.ring + 'px';
+  fiveHourLabelEl.style.fontSize = sizeInfo.font + 'px';
+}
+
 function updateCursor() {
   widgetEl.style.cursor = locked ? 'default' : 'grab';
 }
+
+// --- Config ---
+window.widgetApi.onConfig((cfg) => {
+  if (cfg.colorTheme) colorTheme = cfg.colorTheme;
+  if (cfg.size) applySize(cfg.size);
+  // Re-draw with current data
+  drawRing(ring5hCanvas, lastPct);
+  fiveHourLabelEl.style.color = getColor(lastPct)[0];
+});
+
+let lastPct = 0;
 
 // --- Lock state ---
 window.widgetApi.onLockState((state) => {
@@ -61,11 +103,9 @@ let drag = null;
 
 widgetEl.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
-  // Record the mouse-down screen position AND the offset within the widget
   drag = {
     mouseStartX: e.screenX,
     mouseStartY: e.screenY,
-    // offset from widget top-left to mouse position
     offsetX: e.clientX,
     offsetY: e.clientY,
     moving: false,
@@ -84,7 +124,6 @@ document.addEventListener('mousemove', (e) => {
     window.widgetApi.dragStart();
   }
 
-  // Set window position so the mouse stays at the same offset within the widget
   const newX = e.screenX - drag.offsetX;
   const newY = e.screenY - drag.offsetY;
   window.widgetApi.dragTo(newX, newY);
@@ -119,17 +158,14 @@ widgetEl.addEventListener('mouseleave', () => {
 window.widgetApi.onUpdate((data) => {
   if (!data || !data.rateLimits) return;
 
-  const { fiveHour, sevenDay } = data.rateLimits;
-
+  const { fiveHour } = data.rateLimits;
   const pct5h = Math.round(fiveHour.utilization * 100);
-  const pct7d = Math.round(sevenDay.utilization * 100);
+  lastPct = pct5h;
 
+  fiveHourLabelEl.textContent = pct5h;
   fiveHourLabelEl.style.color = getColor(pct5h)[0];
-  weeklyLabelEl.style.color = getColor(pct7d)[0];
 
   drawRing(ring5hCanvas, pct5h);
-  drawRing(ring7dCanvas, pct7d);
 });
 
 drawRing(ring5hCanvas, 0);
-drawRing(ring7dCanvas, 0);
